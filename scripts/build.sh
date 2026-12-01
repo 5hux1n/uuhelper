@@ -8,33 +8,54 @@ cd "$ROOT"
 
 RELEASE_VERSION="${PACKAGE_VERSION:-$(sed -n 's/^Version: //p' control)}"
 BUILD_ARGS=("PACKAGE_VERSION=$RELEASE_VERSION")
-
-rm -rf dist packages
-mkdir -p dist
+SIGN_ARGS=(
+    "TARGET_CODESIGN=/opt/homebrew/bin/ldid"
+    "TARGET_CODESIGN_ALLOCATE=/Applications/Xcode-16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/codesign_allocate"
+)
 BUILD_TMP="$(mktemp -d /tmp/uuhelper-build.XXXXXX)"
 trap 'rm -rf "$BUILD_TMP" "$ROOT/packages"' EXIT
 
+OBFUSCATE="${OBFUSCATE:-0}"
+COMPILER_ARGS=()
+
+if [[ "$OBFUSCATE" == "1" ]]; then
+    HIKARI_ROOT="${HIKARI_ROOT:-/Volumes/Applications/Hikari-LLVM}"
+    LLVM_BIN="${HIKARI_LLVM_BIN:-/opt/homebrew/opt/llvm@22/bin}"
+    HIKARI_APPLE_CLANG="${HIKARI_APPLE_CLANG:-/Applications/Xcode-16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang}"
+    export HIKARI_APPLE_CLANG HIKARI_LLVM_BIN="$LLVM_BIN"
+    export HIKARI_PLUGIN="${HIKARI_PLUGIN:-$HIKARI_ROOT/cmake-build-arm64e/libHikari.so}"
+    export HIKARI_FLAGS="${HIKARI_FLAGS:--enable-splitobf}"
+    export HIKARI_APPLE_OPT="${HIKARI_APPLE_OPT:-0}"
+    export HIKARI_REPORT_DIR="${HIKARI_REPORT_DIR:-$BUILD_TMP/hikari-reports}"
+    COMPILER_ARGS+=("TARGET_CC=$HIKARI_ROOT/hikari/hikari-clang.py")
+fi
+
+rm -rf dist packages
+mkdir -p dist
+
 # 1. Rootless (iphoneos-arm64, /var/jb)
-make clean THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME=rootless >/dev/null
+make clean THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME=rootless "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" >/dev/null
 make package THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME=rootless \
     "${BUILD_ARGS[@]}" SYSROOT=/Users/manjunhong/theos/sdks/iPhoneOS16.5.sdk \
+    "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" \
     THEOS_PACKAGE_DIR="$BUILD_TMP/rootless"
 RL_DEB="$(find "$BUILD_TMP/rootless" -maxdepth 1 -name '*.deb' -print -quit)"
 VER="$(/opt/homebrew/bin/dpkg-deb -f "$RL_DEB" Version)"
-cp "$RL_DEB" "dist/uu远控增强_${VER}_arm64.deb"
+cp "$RL_DEB" "dist/uu远控增强_${VER}_rootless.deb"
 
 # 2. RootHide (iphoneos-arm64e, native roothide)
-make clean THEOS=/Users/manjunhong/theos-roothide THEOS_PACKAGE_SCHEME=roothide >/dev/null
+make clean THEOS=/Users/manjunhong/theos-roothide THEOS_PACKAGE_SCHEME=roothide "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" >/dev/null
 make package THEOS=/Users/manjunhong/theos-roothide THEOS_PACKAGE_SCHEME=roothide \
     "${BUILD_ARGS[@]}" SYSROOT=/Users/manjunhong/theos-roothide/sdks/iPhoneOS16.5.sdk \
+    "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" \
     THEOS_PACKAGE_DIR="$BUILD_TMP/roothide"
 RH_DEB="$(find "$BUILD_TMP/roothide" -maxdepth 1 -name '*.deb' -print -quit)"
 VER_RH="$(/opt/homebrew/bin/dpkg-deb -f "$RH_DEB" Version)"
-cp "$RH_DEB" "dist/uu远控增强_${VER_RH}_arm64e.deb"
+cp "$RH_DEB" "dist/uu远控增强_${VER_RH}_roothide.deb"
 [ "$VER" = "$VER_RH" ]
 
 # 3. Verification checklist (package skill §5)
-python3 - "$ROOT/dist/uu远控增强_${VER}_arm64.deb" "$ROOT/dist/uu远控增强_${VER_RH}_arm64e.deb" <<'PY'
+python3 - "$ROOT/dist/uu远控增强_${VER}_rootless.deb" "$ROOT/dist/uu远控增强_${VER_RH}_roothide.deb" <<'PY'
 import io, plistlib, subprocess, sys, tarfile, tempfile, pathlib
 
 rl_deb, rh_deb = [pathlib.Path(p) for p in sys.argv[1:3]]
