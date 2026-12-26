@@ -1,6 +1,6 @@
 Package: uuhelper
 Name: uu 远控增强
-Version: 1.1.1
+Version: 1.2.0
 Architecture: iphoneos-arm
 Description: UU 远控快捷键、圆盘滚轮、快捷切屏与安全风险弹窗屏蔽，支持 App 内独立开关。
 Maintainer: junhong
