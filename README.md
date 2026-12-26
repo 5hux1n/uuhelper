@@ -34,9 +34,9 @@ UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用�
 
 | 环境 | 下载 |
 |---|---|
-| Rootful | [uu远控增强_1.1.0_rootful.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uu远控增强_1.1.0_rootful.deb) |
-| Rootless | [uu远控增强_1.1.0_rootless.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uu远控增强_1.1.0_rootless.deb) |
-| RootHide | [uu远控增强_1.1.0_roothide.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uu远控增强_1.1.0_roothide.deb) |
+| Rootful | [uuhelper_1.1.0_rootful.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uuhelper_1.1.0_rootful.deb) |
+| Rootless | [uuhelper_1.1.0_rootless.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uuhelper_1.1.0_rootless.deb) |
+| RootHide | [uuhelper_1.1.0_roothide.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uuhelper_1.1.0_roothide.deb) |
 
 可通过个人插件源 [apt.mjh.im](https://apt.mjh.im/) 直接添加安装。
 
