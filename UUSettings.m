@@ -95,7 +95,8 @@ static void UURoundSettingsCell(UITableViewCell *cell, BOOL first, BOOL last) {
 @implementation UUHelperSettingsController
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 4; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 1 : section == 3 ? 4 : 2;
+    static const NSInteger counts[] = {1, 2, 1, 5};
+    return (section >= 0 && section < 4) ? counts[section] : 0;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
     return @[@"", @"键盘与鼠标", @"画面与显示器", @"关于与支持"][section];
@@ -113,8 +114,8 @@ static void UURoundSettingsCell(UITableViewCell *cell, BOOL first, BOOL last) {
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     NSArray *titles = @[@[@"启用 uu 远控增强"], @[@"常用快捷键", @"圆盘鼠标滚轮"],
-        @[@"快捷切换显示器", @"记忆缩放与位置"], @[@"Junhong", @"反馈问题", @"apt.mjh.im", @"赏杯咖啡"]];
-    NSArray *keys = @[@[@"enabled"], @[@"shortcuts", @"wheel"], @[@"displaySwitch", @"viewportMemory"]];
+        @[@"快捷切换显示器"], @[@"Junhong", @"TG 频道", @"反馈问题", @"apt.mjh.im", @"赏杯咖啡"]];
+    NSArray *keys = @[@[@"enabled"], @[@"shortcuts", @"wheel"], @[@"displaySwitch"]];
     NSString *key = path.section < 3 ? keys[path.section][path.row] : nil;
     return UUSettingsCell(table, titles[path.section][path.row], key, self);
 }
@@ -130,10 +131,10 @@ static void UURoundSettingsCell(UITableViewCell *cell, BOOL first, BOOL last) {
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
     if (path.section != 3) return;
-    NSArray *links = @[@"https://mjh.im/", @"https://pingme.pm/uuhelper", @"https://apt.mjh.im/",
+    NSArray *links = @[@"https://mjh.im/", @"https://t.me/junhongdev", @"https://pingme.pm/uuhelper", @"https://apt.mjh.im/",
         @"alipays://platformapi/startapp?saId=10000007&qrcode=https%3A%2F%2Fqr.alipay.com%2Ffkx180736inoxop5mkbqh83%3F_s%3Dweb-other&launchKey=c7f8d186-3e05-4668-a7eb-8cf336c2108f-1780370320745"];
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:links[path.row]] options:@{} completionHandler:^(BOOL success) {
-        if (success || path.row != 3) return;
+        if (success || path.row != 4) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"无法打开支付宝" message:@"请确认已安装支付宝。" preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];

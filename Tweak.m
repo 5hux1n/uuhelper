@@ -13,7 +13,6 @@ extern void uuss_call_swift_method(void *fn, void *swiftSelf, void *arg0);
 extern void uuss_call_key_sink(void *fn, void *sink, void *array, uint8_t action, void *type, void *wtable);
 extern bool uu_send_key_array(const uint8_t *codes, intptr_t count, void *fn, void *sink, void *type,
                               void *wtable, void (*callback)(void *, void *, void *, uint8_t, void *, void *));
-extern void uuss_call_swift_geometry(void *fn, void *swiftSelf, double a, double b);
 extern bool uu_send_wheel_packet(void *fn, int64_t delta, void *context,
                                  bool (*callback)(void *, void *, intptr_t));
 
@@ -28,7 +27,6 @@ static const char *kClsViewModel  = "_TtC14nrd_ios_client21ControlPanelViewModel
 static const char *kClsCombineKey = "_TtC14nrd_ios_client24CombineKeyViewController";
 static const char *kClsMouse      = "_TtC14nrd_ios_client9MouseView";
 static const char *kClsKeyButton  = "_TtC14nrd_ios_client18FullKeyboardButton";
-static const char *kClsMenuItem   = "_TtC14nrd_ios_client23MultiScreenMenuItemView";
 
 static char kAssocDisplayIndex;   // NSNumber: 0 / 1 / -1(不处理)
 static char kAssocActiveIndex;    // NSNumber: session 当前选中的屏幕索引兜底
@@ -46,15 +44,6 @@ static char kAssocOriginalFrames;    // NSMapTable: 本轮布局修改前的原�
 static char kAssocWheelState;        // UUWheelState: 虚拟鼠标滚轮转盘状态
 static char kAssocWheelArtworkMask;  // UUWheelArtworkMask: 可恢复的原始绘制遮罩
 static char kAssocWheelDial;         // UUWheelDialView: 双层圆圈底盘
-static char kAssocMenuTapHooked;     // NSNumber: 多显示屏菜单卡片手势添加标记
-
-static inline SEL kUUAssocViewportMemory(void) {
-    return sel_registerName("uu_assoc_viewport_memory");
-}
-
-static inline SEL kUUViewportEngineActive(void) {
-    return sel_registerName("uu_viewport_engine_active");
-}
 
 static IMP sOrigCkLayout        = NULL;
 static IMP sOrigCkDidLayout     = NULL;
@@ -62,10 +51,6 @@ static IMP sOrigMouseLayout     = NULL;
 static IMP sOrigMousePress      = NULL;
 static IMP sOrigMouseRelease    = NULL;
 static IMP sOrigWheel           = NULL;
-static IMP sOrigMenuItemLayout  = NULL;
-static IMP sOrigContentLayout   = NULL;
-static IMP sOrigRenderTransform = NULL;
-static IMP sOrigAppSendEvent = NULL;
 
 // ---- Helpers -----------------------------------------------------------------
 
@@ -248,7 +233,22 @@ static int32_t UUScreenID(id screen) {
     return -1;
 }
 
-static int32_t UUViewportCurrentScreenID(id session);
+static int32_t UUCurrentScreenID(id session) {
+    int32_t sid = -1;
+    uint8_t optional[5] = {0, 0, 0, 0, 1};
+    if (UURawIvar(session, "currentScreenID", optional, sizeof(optional)) && !(optional[4] & 1)) {
+        memcpy(&sid, optional, sizeof(sid));
+        if (sid >= 0) return sid;
+    }
+    sid = UUScreenID(UUObjectIvar(session, "$__lazy_storage_$_currentScreenInfo"));
+    if (sid >= 0) return sid;
+    uintptr_t raw = 0;
+    if (UURawIvar(session, "screenInfos", &raw, sizeof(raw)) && raw && !(raw & 0xC000000000000001ULL)) {
+        NSInteger count = *(NSInteger *)(raw + 0x10);
+        if (count > 0 && count <= 16) return UUScreenID((__bridge id)(*(void **)(raw + 0x20)));
+    }
+    return -1;
+}
 
 static NSInteger UUCurrentDisplayIndex(UIView *toolBar) {
     id vm = UUFindViewModel(toolBar);
@@ -256,7 +256,7 @@ static NSInteger UUCurrentDisplayIndex(UIView *toolBar) {
     id session = UUObjectIvar(vm, "session");
     if (!session) return -1;
 
-    int32_t activeID = UUViewportCurrentScreenID(session);
+    int32_t activeID = UUCurrentScreenID(session);
 
     uintptr_t raw = 0;
     if (!UURawIvar(session, "screenInfos", &raw, sizeof(raw)) || !raw) {
@@ -381,499 +381,6 @@ static void *UUSwitchScreenFunction(void) {
     }
     UULog(@"switchScreen not found in vtable");
     return NULL;
-}
-
-// ---- Viewport Memory & Position Fix ------------------------------------------
-
-@interface UUViewportSnapshot : NSObject
-@property (nonatomic) double zoom;
-@property (nonatomic) double minimumZoom, maximumZoom;
-@property (nonatomic) CGPoint offset;
-@property (nonatomic) CGSize frameSize;
-@property (nonatomic) CGSize contentSize;
-@property (nonatomic) CGSize boundsSize;
-@property (nonatomic) UIEdgeInsets contentInset;
-@end
-@implementation UUViewportSnapshot
-@end
-
-static BOOL UUReadViewport(UIView *view, UUViewportSnapshot *snapshot) {
-    Ivar temp = class_getInstanceVariable(view.class, "_tempZoomScale");
-    Ivar min = class_getInstanceVariable(view.class, "minimumZoomScale");
-    Ivar content = class_getInstanceVariable(view.class, "_contentSize");
-    if (!temp || !min || !content) return NO;
-    ptrdiff_t offset = ivar_getOffset(temp);
-    if (ivar_getOffset(min) != offset + 16 || ivar_getOffset(content) != offset + 32) return NO;
-    if (offset < 0 || (size_t)offset + 32 > class_getInstanceSize(view.class)) return NO;
-    double zoom;
-    memcpy(&zoom, (uint8_t *)(__bridge void *)view + offset + 8, sizeof(double));
-    snapshot.zoom = zoom;
-    double minimumZoom, maximumZoom;
-    if (!UURawIvar(view, "minimumZoomScale", &minimumZoom, sizeof(minimumZoom))) return NO;
-    memcpy(&maximumZoom, (uint8_t *)(__bridge void *)view + offset + 24, sizeof(maximumZoom));
-    snapshot.minimumZoom = minimumZoom;
-    snapshot.maximumZoom = maximumZoom;
-    CGPoint position;
-    CGSize frame;
-    if (!UURawIvar(view, "_contentOffset", &position, sizeof(position)) ||
-        !UURawIvar(view, "videoFrameSize", &frame, sizeof(frame))) return NO;
-    snapshot.offset = position;
-    snapshot.frameSize = frame;
-    CGSize contentSize;
-    UIEdgeInsets inset;
-    if (!UURawIvar(view, "_contentSize", &contentSize, sizeof(contentSize)) ||
-        !UURawIvar(view, "contentInset", &inset, sizeof(inset))) return NO;
-    snapshot.contentSize = contentSize;
-    snapshot.boundsSize = view.bounds.size;
-    snapshot.contentInset = inset;
-    return isfinite(snapshot.zoom) && snapshot.zoom > 0.001 && snapshot.zoom < 128 &&
-        isfinite(position.x) && isfinite(position.y) && fabs(position.x) < 1e7 && fabs(position.y) < 1e7 &&
-        isfinite(frame.width) && isfinite(frame.height) && frame.width > 0 && frame.height > 0;
-}
-
-static int32_t UUViewportCurrentScreenID(id session) {
-    int32_t sid = -1;
-    uint8_t optional[5] = {0, 0, 0, 0, 1};
-    if (UURawIvar(session, "currentScreenID", optional, sizeof(optional)) && !(optional[4] & 1)) {
-        memcpy(&sid, optional, sizeof(sid));
-        if (sid >= 0) return sid;
-    }
-    sid = UUScreenID(UUObjectIvar(session, "$__lazy_storage_$_currentScreenInfo"));
-    if (sid >= 0) return sid;
-    uintptr_t raw = 0;
-    if (UURawIvar(session, "screenInfos", &raw, sizeof(raw)) && raw && !(raw & 0xC000000000000001ULL)) {
-        NSInteger count = *(NSInteger *)(raw + 0x10);
-        if (count > 0 && count <= 16) return UUScreenID((__bridge id)(*(void **)(raw + 0x20)));
-    }
-    return -1;
-}
-
-static BOOL UUViewportFunctions(void **zoom, void **offset) {
-    *zoom = UUNativeEntry(UUZoom);
-    *offset = UUNativeEntry(UUOffset);
-    return *zoom && *offset;
-}
-
-static BOOL UUApplyViewport(UIView *view, id viewModel, UUViewportSnapshot *saved) {
-    void *zoomFn = NULL, *offsetFn = NULL;
-    if (!UUViewportFunctions(&zoomFn, &offsetFn)) return NO;
-    UUViewportSnapshot *current = [UUViewportSnapshot new];
-    if (!UUReadViewport(view, current)) return NO;
-    Ivar cache = class_getInstanceVariable(object_getClass(viewModel), "preStreamerTransform");
-    ptrdiff_t cacheOffset = cache ? ivar_getOffset(cache) : -1;
-    if (cacheOffset < 0 || (size_t)cacheOffset + 33 > class_getInstanceSize(object_getClass(viewModel))) return NO;
-    // The native sender otherwise suppresses an unchanged transform after the renderer resets.
-    *((uint8_t *)(__bridge void *)viewModel + cacheOffset + 32) = 1;
-    CGPoint point = saved.offset;
-    point.x *= current.frameSize.width / saved.frameSize.width;
-    point.y *= current.frameSize.height / saved.frameSize.height;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    [UIView performWithoutAnimation:^{
-        uuss_call_swift_geometry(zoomFn, (__bridge void *)view, saved.zoom, 0);
-        uuss_call_swift_geometry(offsetFn, (__bridge void *)view, point.x, point.y);
-    }];
-    [CATransaction commit];
-    return YES;
-}
-
-typedef void (*UURenderTransformFn)(id, SEL, id, uint64_t, float, float, float, float, float, float);
-static const char *kRenderTransformSelector = "setTransformFor:forHandel:scale_x:scale_y:trans_x:trans_y:pivot_x:pivot_y:";
-
-@interface UUDeferredRenderTransform : NSObject
-@property (nonatomic, weak) id manager;
-@property (nonatomic, weak) id renderView;
-@property (nonatomic) uint64_t handle;
-@property (nonatomic) float sx, sy, tx, ty, px, py;
-@end
-@implementation UUDeferredRenderTransform
-@end
-
-static void UUForwardRenderTransform(UUDeferredRenderTransform *packet) {
-    id manager = packet.manager, view = packet.renderView;
-    if (manager && view && sOrigRenderTransform) {
-        ((UURenderTransformFn)sOrigRenderTransform)(manager, sel_registerName(kRenderTransformSelector), view,
-            packet.handle, packet.sx, packet.sy, packet.tx, packet.ty, packet.px, packet.py);
-    }
-}
-
-static void UURequestRenderDraw(id renderView) {
-    Class metal = objc_getClass("MetalView");
-    SEL draw = sel_registerName("draw");
-    if (metal && [renderView isKindOfClass:metal] && [renderView respondsToSelector:draw]) {
-        ((void (*)(id, SEL))(void *)objc_msgSend)(renderView, draw);
-    }
-}
-
-@class UUViewportMemory;
-static void UURefreshViewportBindings(UUViewportMemory *memory);
-
-@interface UUViewportMemory : NSObject
-@property (nonatomic, weak) id session;
-@property (nonatomic, weak) id viewModel;
-@property (nonatomic, weak) UIView *content;
-@property (nonatomic, weak) id renderView;
-@property (nonatomic, strong) UUDeferredRenderTransform *deferredTransform;
-@property (nonatomic, strong) UUDeferredRenderTransform *lastRenderTransform;
-@property (nonatomic) NSUInteger renderSerial;
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, UUViewportSnapshot *> *screens;
-@property (nonatomic, strong) UUViewportSnapshot *pending;
-@property (nonatomic, strong) UUViewportSnapshot *lastApplied;
-@property (nonatomic, strong) UUViewportSnapshot *source;
-@property (nonatomic, strong) UUViewportSnapshot *lastDesired;
-@property (nonatomic) int32_t sourceID;
-@property (nonatomic) CFRunLoopObserverRef observer;
-@property (nonatomic, strong) NSTimer *timer;
-@property (nonatomic) int32_t targetID;
-@property (nonatomic) CFTimeInterval started;
-@property (nonatomic) BOOL applying;
-@property (nonatomic) BOOL tickScheduled;
-@property (nonatomic) BOOL restoringForeground;
-- (void)stop;
-- (void)start;
-- (void)willResign:(NSNotification *)note;
-- (void)didBecomeActive:(NSNotification *)note;
-- (void)tick:(NSTimer *)timer;
-@end
-
-@implementation UUViewportMemory
-- (instancetype)init {
-    if ((self = [super init])) {
-        _screens = [NSMutableDictionary dictionary];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged:) name:UUSettingsChangedNotification object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(willResign:) name:UIApplicationWillResignActiveNotification object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(didBecomeActive:) name:UIApplicationWillEnterForegroundNotification object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(didBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
-    }
-    return self;
-}
-- (void)stop {
-    [self.timer invalidate];
-    self.timer = nil;
-    if (_observer) {
-        CFRunLoopObserverInvalidate(_observer);
-        CFRelease(_observer);
-        _observer = NULL;
-    }
-    self.restoringForeground = NO;
-    self.pending = nil;
-    self.lastApplied = nil;
-    self.source = nil;
-    self.lastDesired = nil;
-    self.deferredTransform = nil;
-    self.lastRenderTransform = nil;
-}
-- (void)start {
-    __weak UUViewportMemory *weakMemory = self;
-    if (!self.restoringForeground) _observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault,
-        kCFRunLoopBeforeWaiting | kCFRunLoopExit, YES, -1000, ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
-            [weakMemory tick:nil];
-        });
-    if (_observer) CFRunLoopAddObserver(CFRunLoopGetMain(), _observer, kCFRunLoopCommonModes);
-    self.timer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
-        UUViewportMemory *memory = weakMemory;
-        if (memory) [memory tick:timer]; else [timer invalidate];
-    }];
-    [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
-}
-- (void)settingsChanged:(NSNotification *)note {
-    if (!UUFeatureEnabled(@"viewportMemory")) { [self stop]; [self.screens removeAllObjects]; }
-}
-- (void)willResign:(NSNotification *)note {
-    if (!UUFeatureEnabled(@"viewportMemory")) { [self stop]; return; }
-    UURefreshViewportBindings(self);
-    UUViewportSnapshot *snapshot = [UUViewportSnapshot new];
-    int32_t sid = UUViewportCurrentScreenID(self.session);
-    UUViewportSnapshot *desired = sid == self.targetID ? self.pending :
-        (sid == self.sourceID ? self.source : nil);
-    if (sid >= 0 && desired) {
-        self.screens[@(sid)] = desired;
-    } else if (sid >= 0 && UUReadViewport(self.content, snapshot)) {
-        self.screens[@(sid)] = snapshot;
-    }
-    [self stop];
-}
-- (void)didBecomeActive:(NSNotification *)note {
-    if (!UUFeatureEnabled(@"viewportMemory")) { [self stop]; return; }
-    id vm = UUFindViewModel(nil);
-    if (UUObjectIvar(vm, "session") == self.session) self.viewModel = vm;
-    UURefreshViewportBindings(self);
-    int32_t sid = UUViewportCurrentScreenID(self.session);
-    UUViewportSnapshot *saved = self.screens[@(sid)];
-    [self stop];
-    if (!saved || !self.content || !self.session) return;
-    self.restoringForeground = YES;
-    self.pending = self.source = saved;
-    self.targetID = self.sourceID = sid;
-    self.started = CACurrentMediaTime();
-    [self start];
-    [self tick:nil];
-}
-- (void)tick:(NSTimer *)timer {
-    if (!UUFeatureEnabled(@"viewportMemory")) { [self stop]; return; }
-    if (self.applying || !self.pending) return;
-    UURefreshViewportBindings(self);
-    UIView *view = self.content;
-    id session = self.session;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (!session || (!self.restoringForeground && now - self.started > 3.0) ||
-        objc_getAssociatedObject(view, kUUAssocViewportMemory()) != self) { [self stop]; return; }
-    if (!view.window) return;
-    int32_t currentID = UUViewportCurrentScreenID(session);
-    if (currentID != self.targetID && currentID != self.sourceID) { [self stop]; return; }
-    // Do not restore the outgoing display while the native screen switch is still in flight.
-    if (self.targetID != self.sourceID && currentID != self.targetID) return;
-    // New display frames may arrive without another transform change; draw them during the switch window.
-    if (timer && self.targetID != self.sourceID) UURequestRenderDraw(self.renderView);
-    UUViewportSnapshot *desired = currentID == self.targetID ? self.pending : self.source;
-    if (!desired) return;
-    BOOL touching = NO, zooming = NO;
-    UURawIvar(view, "isTouching", &touching, 1);
-    UURawIvar(view, "isZooming", &zooming, 1);
-    if (touching || zooming) { [self stop]; return; }
-    BOOL scrollEnabled = NO;
-    if (!UURawIvar(view, "isScrollEnabled", &scrollEnabled, sizeof(scrollEnabled)) || !scrollEnabled) return;
-    UUViewportSnapshot *current = [UUViewportSnapshot new];
-    if (!UUReadViewport(view, current) ||
-        !isfinite(current.contentSize.width) || !isfinite(current.contentSize.height) ||
-        current.contentSize.width <= 0 || current.contentSize.height <= 0 ||
-        current.boundsSize.width <= 0 || current.boundsSize.height <= 0) return;
-    UUViewportSnapshot *last = self.lastApplied;
-    BOOL changed = !last || self.lastDesired != desired || fabs(current.zoom - last.zoom) > 0.0001 ||
-        fabs(current.offset.x - last.offset.x) > 0.25 || fabs(current.offset.y - last.offset.y) > 0.25 ||
-        current.minimumZoom != last.minimumZoom || current.maximumZoom != last.maximumZoom ||
-        !CGSizeEqualToSize(current.frameSize, last.frameSize) ||
-        !CGSizeEqualToSize(current.contentSize, last.contentSize) ||
-        !CGSizeEqualToSize(current.boundsSize, last.boundsSize) ||
-        !UIEdgeInsetsEqualToEdgeInsets(current.contentInset, last.contentInset);
-    if (changed) {
-        self.applying = YES;
-        self.deferredTransform = nil;
-        BOOL ok = UUApplyViewport(view, self.viewModel, desired);
-        UUDeferredRenderTransform *finalTransform = self.deferredTransform;
-        self.deferredTransform = nil;
-        if (ok && finalTransform) {
-            self.lastRenderTransform = finalTransform;
-            self.renderSerial++;
-            UUForwardRenderTransform(finalTransform);
-        }
-        self.applying = NO;
-        if (!ok) { [self stop]; return; }
-        UUViewportSnapshot *applied = [UUViewportSnapshot new];
-        if (finalTransform && UUReadViewport(view, applied)) {
-            self.lastApplied = applied;
-            self.lastDesired = desired;
-            if (self.restoringForeground) {
-                // Layout/render hooks keep guarding late resets without an idle polling timer.
-                [self.timer invalidate];
-                self.timer = nil;
-            }
-        }
-    }
-}
-- (void)dealloc {
-    [NSNotificationCenter.defaultCenter removeObserver:self];
-    [_timer invalidate];
-    if (_observer) { CFRunLoopObserverInvalidate(_observer); CFRelease(_observer); }
-}
-@end
-
-static void UURefreshViewportBindings(UUViewportMemory *memory) {
-    UIViewController *vc = UUObjectIvar(memory.viewModel, "contentViewController");
-    if ([vc isKindOfClass:UIViewController.class]) {
-        UIView *content = UUObjectIvar(vc, "$__lazy_storage_$_remoteContentView");
-        if ([content isKindOfClass:objc_getClass("_TtC14nrd_ios_client17RemoteContentView")]) memory.content = content;
-    }
-    if (memory.content) objc_setAssociatedObject(memory.content, kUUAssocViewportMemory(), memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    Ivar iv = class_getInstanceVariable(object_getClass(memory.session), "videoRenderView");
-    void *(*loadWeak)(void *) = dlsym(RTLD_DEFAULT, "swift_unknownObjectWeakLoadStrong");
-    void (*release)(void *) = dlsym(RTLD_DEFAULT, "swift_unknownObjectRelease");
-    if (iv && loadWeak && release) {
-        void *raw = loadWeak((uint8_t *)(__bridge void *)memory.session + ivar_getOffset(iv));
-        if (raw) {
-            id render = (__bridge id)raw;
-            if ([render isKindOfClass:UIView.class]) {
-                memory.renderView = render;
-                objc_setAssociatedObject(render, kUUAssocViewportMemory(), memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-            release(raw);
-        }
-    }
-}
-
-static void hook_render_transform(id self, SEL cmd, id view, uint64_t handle,
-    float sx, float sy, float tx, float ty, float px, float py) {
-    UUViewportMemory *memory = objc_getAssociatedObject(view, kUUAssocViewportMemory());
-    if (NSThread.isMainThread && memory.pending && sOrigRenderTransform) {
-        if (memory.applying) {
-            UUDeferredRenderTransform *packet = [UUDeferredRenderTransform new];
-            packet.manager = self; packet.renderView = view; packet.handle = handle;
-            packet.sx = sx; packet.sy = sy; packet.tx = tx; packet.ty = ty; packet.px = px; packet.py = py;
-            memory.deferredTransform = packet;
-            return;
-        }
-        UUDeferredRenderTransform *previous = memory.lastRenderTransform;
-        if (!previous || previous.renderView != view || previous.handle != handle ||
-            fabsf(previous.sx - sx) > 0.0001f || fabsf(previous.sy - sy) > 0.0001f ||
-            fabsf(previous.tx - tx) > 0.25f || fabsf(previous.ty - ty) > 0.25f ||
-            previous.px != px || previous.py != py) {
-            memory.lastApplied = nil;
-            memory.lastRenderTransform = nil;
-        }
-        if (!memory.tickScheduled) {
-            memory.tickScheduled = YES;
-            // Finish the native render callback before changing its geometry again.
-            dispatch_async(dispatch_get_main_queue(), ^{
-                memory.tickScheduled = NO;
-                [memory tick:nil];
-            });
-        }
-    }
-    if (sOrigRenderTransform) ((UURenderTransformFn)sOrigRenderTransform)(self, cmd, view, handle, sx, sy, tx, ty, px, py);
-}
-
-static void hook_app_send_event(UIApplication *self, SEL cmd, UIEvent *event) {
-    if (event.type == UIEventTypeTouches) {
-        for (UITouch *touch in event.allTouches) {
-            if (touch.phase != UITouchPhaseBegan) continue;
-            id vm = UUFindViewModel(touch.view);
-            UUViewportMemory *memory = objc_getAssociatedObject(UUObjectIvar(vm, "session"), kUUAssocViewportMemory());
-            UIView *content = memory.content;
-            if (memory.pending && content.window && touch.window == content.window &&
-                CGRectContainsPoint(content.bounds, [touch locationInView:content])) {
-                // Yield before UIKit captures the pinch anchor and starting offset.
-                memory.lastApplied = nil;
-                [memory tick:nil];
-                [memory stop];
-            }
-        }
-    }
-    if (sOrigAppSendEvent) ((void (*)(id, SEL, id))sOrigAppSendEvent)(self, cmd, event);
-}
-
-static void hook_content_layout(UIView *self, SEL _cmd) {
-    if (sOrigContentLayout) ((void (*)(id, SEL))sOrigContentLayout)(self, _cmd);
-    if (!UUFeatureEnabled(@"viewportMemory")) return;
-    UUViewportMemory *memory = objc_getAssociatedObject(self, kUUAssocViewportMemory());
-    if (!memory) {
-        id vm = UUFindViewModel(self);
-        id session = UUObjectIvar(vm, "session");
-        UIViewController *vc = UUObjectIvar(vm, "contentViewController");
-        void *zoom = NULL, *offset = NULL;
-        if (session && UUObjectIvar(vc, "$__lazy_storage_$_remoteContentView") == self &&
-            UUViewportFunctions(&zoom, &offset)) {
-            memory = objc_getAssociatedObject(session, kUUAssocViewportMemory());
-            if (!memory) {
-                memory = [UUViewportMemory new];
-                memory.session = session;
-                objc_setAssociatedObject(session, kUUAssocViewportMemory(), memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-            memory.viewModel = vm;
-            memory.content = self;
-            UURefreshViewportBindings(memory);
-        }
-    }
-    [memory tick:nil];
-}
-
-static UUViewportMemory *UUPrepareViewportSwitch(id vm, id session, id targetScreen) {
-    if (!UUFeatureEnabled(@"viewportMemory")) return nil;
-    void *zoom = NULL, *offset = NULL;
-    if (!UUViewportFunctions(&zoom, &offset)) return nil;
-    UIViewController *vc = UUObjectIvar(vm, "contentViewController");
-    if (![vc isKindOfClass:UIViewController.class]) return nil;
-    UIView *content = UUObjectIvar(vc, "$__lazy_storage_$_remoteContentView");
-    Class cls = objc_getClass("_TtC14nrd_ios_client17RemoteContentView");
-    if (!cls || ![content isKindOfClass:cls]) return nil;
-    int32_t nextID = UUScreenID(targetScreen);
-    int32_t currentID = UUViewportCurrentScreenID(session);
-    if (nextID < 0 || currentID < 0 || nextID == currentID) return nil;
-    UUViewportMemory *memory = objc_getAssociatedObject(session, kUUAssocViewportMemory());
-    if (!memory) {
-        memory = [UUViewportMemory new];
-        memory.session = session;
-        objc_setAssociatedObject(session, kUUAssocViewportMemory(), memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    UUViewportSnapshot *outgoing = [UUViewportSnapshot new];
-    BOOL valid = UUReadViewport(content, outgoing);
-    if (valid && !memory.pending) memory.screens[@(currentID)] = outgoing;
-    UUViewportSnapshot *incoming = memory.screens[@(nextID)] ?: memory.pending ?: (valid ? outgoing : nil);
-    UUViewportSnapshot *source = memory.screens[@(currentID)] ?: (valid ? outgoing : nil);
-    [memory stop];
-    if (!incoming) return nil;
-    memory.viewModel = vm;
-    memory.content = content;
-    UURefreshViewportBindings(memory);
-    memory.targetID = nextID;
-    memory.pending = incoming;
-    memory.source = source;
-    memory.sourceID = currentID;
-    objc_setAssociatedObject(content, kUUAssocViewportMemory(), memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    memory.started = CACurrentMediaTime();
-    return memory;
-}
-
-// ---- Native MultiScreenMenuView Hook -----------------------------------------
-
-@interface UUMenuTapHandler : NSObject <UIGestureRecognizerDelegate>
-+ (instancetype)sharedInstance;
-- (void)handleMenuTap:(UITapGestureRecognizer *)gesture;
-@end
-
-@implementation UUMenuTapHandler
-+ (instancetype)sharedInstance {
-    static UUMenuTapHandler *inst = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        inst = [UUMenuTapHandler new];
-    });
-    return inst;
-}
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return YES;
-}
-- (void)handleMenuTap:(UITapGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded && gesture.state != UIGestureRecognizerStateRecognized) {
-        return;
-    }
-    UIView *view = gesture.view;
-    Class itemCls = objc_getClass(kClsMenuItem);
-    UIView *item = view;
-    while (item && itemCls && ![item isKindOfClass:itemCls]) {
-        item = item.superview;
-    }
-    if (!item) return;
-    id screenModel = UUObjectIvar(item, "screenModel");
-    if (!screenModel) return;
-    id vm = UUFindViewModel(item);
-    if (!vm) return;
-    id session = UUObjectIvar(vm, "session");
-    if (!session) return;
-
-    UUViewportMemory *mem = UUPrepareViewportSwitch(vm, session, screenModel);
-    if (mem) {
-        [mem start];
-    }
-}
-@end
-
-static void hook_menu_item_layout(UIView *self, SEL _cmd) {
-    if (sOrigMenuItemLayout) ((void (*)(id, SEL))sOrigMenuItemLayout)(self, _cmd);
-    @try {
-        UIView *cell = UUObjectIvar(self, "screenCell") ?: self;
-        if (!objc_getAssociatedObject(cell, &kAssocMenuTapHooked)) {
-            objc_setAssociatedObject(cell, &kAssocMenuTapHooked, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            cell.userInteractionEnabled = YES;
-            UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:[UUMenuTapHandler sharedInstance] action:@selector(handleMenuTap:)];
-            tap.cancelsTouchesInView = NO;
-            tap.delaysTouchesBegan = NO;
-            tap.delaysTouchesEnded = NO;
-            tap.delegate = [UUMenuTapHandler sharedInstance];
-            [cell addGestureRecognizer:tap];
-        }
-    } @catch (NSException *e) {
-        UULog(@"menu item layout exception: %@", e);
-    }
 }
 
 // ---- Keyboard Combination Shortcuts Row --------------------------------------
@@ -1553,23 +1060,16 @@ static void UUSwitchToDisplay(UIView *toolBar, NSInteger index) {
     void **items = (void **)(raw + 0x20);
     id targetScreen = (__bridge id)items[index];
 
-    int32_t activeID = UUViewportCurrentScreenID(session);
+    int32_t activeID = UUCurrentScreenID(session);
     if (activeID == UUScreenID(targetScreen)) {
         UUToast([NSString stringWithFormat:@"当前已是显示器%ld", (long)(index + 1)]);
         return;
     }
 
-    UUViewportMemory *memory = UUPrepareViewportSwitch(vm, session, targetScreen);
-
     uuss_call_swift_method(fn, (__bridge void *)vm, (__bridge void *)targetScreen);
 
     objc_setAssociatedObject(toolBar, &kAssocActiveIndex, @(index), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UUUpdateToolBar(toolBar);
-
-    if (memory) {
-        [memory start];
-        [memory tick:nil];
-    }
 }
 
 // ---- Toolbar Replacement & Blue Indicator ------------------------------------
@@ -1809,7 +1309,6 @@ static void hook_didClickButton(UIView *self, SEL _cmd, id sender) {
 static void UURefreshFeatureTree(UIView *view) {
     if ([view isKindOfClass:objc_getClass(kClsToolBar)]) UUUpdateToolBar(view);
     if ([view isKindOfClass:objc_getClass(kClsMouse)]) UUEnsureDialForView(view);
-    if ([view isKindOfClass:objc_getClass("_TtC14nrd_ios_client17RemoteContentView")]) [view setNeedsLayout];
     if ([view.nextResponder isKindOfClass:objc_getClass(kClsCombineKey)]) {
         UIViewController *vc = (UIViewController *)view.nextResponder;
         UURestoreKeyboardFrames(vc);
@@ -1846,7 +1345,7 @@ static void UUInstall(void) {
         UUHook(toolbar, @selector(layoutSubviews), (IMP)hook_layoutSubviews, &sOrigLayout);
         UUHook(toolbar, @selector(didClickButton:), (IMP)hook_didClickButton, &sOrigDidClick);
     }
-    static BOOL keyboardTried = NO, wheelTried = NO, menuTried = NO;
+    static BOOL keyboardTried = NO, wheelTried = NO;
 
     Class ck = objc_getClass(kClsCombineKey);
     if (!keyboardTried && ck) {
@@ -1870,55 +1369,6 @@ static void UUInstall(void) {
             BOOL p = UUHook(mouse, @selector(mouseScrollButtonPress), (IMP)hook_mouse_press, &sOrigMousePress);
             BOOL r = UUHook(mouse, @selector(mouseScrollButtonRelease), (IMP)hook_mouse_release, &sOrigMouseRelease);
             UULog(@"wheel hooks: gesture=%d layout=%d press=%d release=%d", w, ml, p, r);
-        }
-    }
-
-    Class menuItemCls = objc_getClass(kClsMenuItem);
-    if (!menuTried && menuItemCls) {
-        menuTried = YES;
-        SEL sel = @selector(layoutSubviews);
-        Method m = class_getInstanceMethod(menuItemCls, sel);
-        if (m) {
-            sOrigMenuItemLayout = method_getImplementation(m);
-            BOOL added = class_addMethod(menuItemCls, sel, (IMP)hook_menu_item_layout, method_getTypeEncoding(m));
-            if (!added) {
-                UUHook(menuItemCls, sel, (IMP)hook_menu_item_layout, &sOrigMenuItemLayout);
-            }
-            UULog(@"menu item layout hook installed");
-        }
-    }
-
-    SEL engineKey = kUUViewportEngineActive();
-    if (!objc_getAssociatedObject(UIApplication.sharedApplication, engineKey)) {
-        static BOOL renderTried = NO, contentTried = NO;
-        if (!sOrigAppSendEvent) {
-            UUHook(UIApplication.class, @selector(sendEvent:), (IMP)hook_app_send_event, &sOrigAppSendEvent);
-        }
-        Class renderer = objc_getClass("StreamerManager");
-        if (!renderTried && renderer) {
-            renderTried = YES;
-            SEL sel = sel_registerName(kRenderTransformSelector);
-            Method method = class_getInstanceMethod(renderer, sel);
-            BOOL signature = method && method_getNumberOfArguments(method) == 10;
-            const char *expected[] = {"v", "@", "Q", "f", "f", "f", "f", "f", "f"};
-            for (unsigned int i = 0; signature && i < 9; i++) {
-                char *type = i == 0 ? method_copyReturnType(method) : method_copyArgumentType(method, i + 1);
-                signature = type && strcmp(type, expected[i]) == 0;
-                free(type);
-            }
-            BOOL r = signature && UUHook(renderer, sel, (IMP)hook_render_transform, &sOrigRenderTransform);
-            UULog(@"viewport render hook=%d", r);
-        }
-
-        Class content = objc_getClass("_TtC14nrd_ios_client17RemoteContentView");
-        if (!contentTried && content) {
-            contentTried = YES;
-            BOOL c = UUHook(content, @selector(layoutSubviews), (IMP)hook_content_layout, &sOrigContentLayout);
-            UULog(@"viewport layout hook=%d", c);
-        }
-
-        if (renderTried || contentTried) {
-            objc_setAssociatedObject(UIApplication.sharedApplication, engineKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
 }

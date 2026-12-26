@@ -33,32 +33,43 @@ fi
 rm -rf dist packages
 mkdir -p dist
 
-# 1. Rootless (iphoneos-arm64, /var/jb)
-make clean THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME=rootless "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" >/dev/null
+# 1. Rootful (iphoneos-arm, /)
+make clean THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME= ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"} "${SIGN_ARGS[@]}" >/dev/null
+make package THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME= \
+    "${BUILD_ARGS[@]}" SYSROOT=/Users/manjunhong/theos/sdks/iPhoneOS16.5.sdk \
+    ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"} "${SIGN_ARGS[@]}" \
+    THEOS_PACKAGE_DIR="$BUILD_TMP/rootful"
+RF_DEB="$(find "$BUILD_TMP/rootful" -maxdepth 1 -name '*.deb' -print -quit)"
+VER_RF="$(/opt/homebrew/bin/dpkg-deb -f "$RF_DEB" Version)"
+cp "$RF_DEB" "dist/uu远控增强_${VER_RF}_rootful.deb"
+
+# 2. Rootless (iphoneos-arm64, /var/jb)
+make clean THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME=rootless ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"} "${SIGN_ARGS[@]}" >/dev/null
 make package THEOS=/Users/manjunhong/theos THEOS_PACKAGE_SCHEME=rootless \
     "${BUILD_ARGS[@]}" SYSROOT=/Users/manjunhong/theos/sdks/iPhoneOS16.5.sdk \
-    "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" \
+    ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"} "${SIGN_ARGS[@]}" \
     THEOS_PACKAGE_DIR="$BUILD_TMP/rootless"
 RL_DEB="$(find "$BUILD_TMP/rootless" -maxdepth 1 -name '*.deb' -print -quit)"
 VER="$(/opt/homebrew/bin/dpkg-deb -f "$RL_DEB" Version)"
 cp "$RL_DEB" "dist/uu远控增强_${VER}_rootless.deb"
+[ "$VER" = "$VER_RF" ]
 
-# 2. RootHide (iphoneos-arm64e, native roothide)
-make clean THEOS=/Users/manjunhong/theos-roothide THEOS_PACKAGE_SCHEME=roothide "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" >/dev/null
+# 3. RootHide (iphoneos-arm64e, native roothide)
+make clean THEOS=/Users/manjunhong/theos-roothide THEOS_PACKAGE_SCHEME=roothide ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"} "${SIGN_ARGS[@]}" >/dev/null
 make package THEOS=/Users/manjunhong/theos-roothide THEOS_PACKAGE_SCHEME=roothide \
     "${BUILD_ARGS[@]}" SYSROOT=/Users/manjunhong/theos-roothide/sdks/iPhoneOS16.5.sdk \
-    "${COMPILER_ARGS[@]}" "${SIGN_ARGS[@]}" \
+    ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"} "${SIGN_ARGS[@]}" \
     THEOS_PACKAGE_DIR="$BUILD_TMP/roothide"
 RH_DEB="$(find "$BUILD_TMP/roothide" -maxdepth 1 -name '*.deb' -print -quit)"
 VER_RH="$(/opt/homebrew/bin/dpkg-deb -f "$RH_DEB" Version)"
 cp "$RH_DEB" "dist/uu远控增强_${VER_RH}_roothide.deb"
 [ "$VER" = "$VER_RH" ]
 
-# 3. Verification checklist (package skill §5)
-python3 - "$ROOT/dist/uu远控增强_${VER}_rootless.deb" "$ROOT/dist/uu远控增强_${VER_RH}_roothide.deb" <<'PY'
+# 4. Verification checklist (package skill §5)
+python3 - "$ROOT/dist/uu远控增强_${VER_RF}_rootful.deb" "$ROOT/dist/uu远控增强_${VER}_rootless.deb" "$ROOT/dist/uu远控增强_${VER_RH}_roothide.deb" <<'PY'
 import io, plistlib, subprocess, sys, tarfile, tempfile, pathlib
 
-rl_deb, rh_deb = [pathlib.Path(p) for p in sys.argv[1:3]]
+rf_deb, rl_deb, rh_deb = [pathlib.Path(p) for p in sys.argv[1:4]]
 
 def check_deb(deb, expect_pkg, expect_arch, expect_prefix, expect_rpath):
     meta = subprocess.check_output(['/opt/homebrew/bin/dpkg-deb', '-f', str(deb)], text=True)
@@ -96,10 +107,11 @@ def check_deb(deb, expect_pkg, expect_arch, expect_prefix, expect_rpath):
         for symbol in ['_uu_send_wheel_packet', '_uuss_build_wheel_packet']:
             assert symbol not in undefined, f"Unresolved helper {symbol}"
         data = dylib.read_bytes()
-        for s in ['_TtC14nrd_ios_client24CombineKeyViewController', '_TtC14nrd_ios_client9MouseView', 'Shift+Enter', '_TtC14nrd_ios_client13RemoteToolBar', '_TtC14nrd_ios_client25MineSettingTableViewModel', '_TtC14nrd_ios_client22MineSettingsSwitchCell', 'im.mjh.uuhelper', 'displaySwitch', 'viewportMemory', 'connectionHandle', 'sendControlData:size:toHandle:']:
+        for s in ['_TtC14nrd_ios_client24CombineKeyViewController', '_TtC14nrd_ios_client9MouseView', 'Shift+Enter', '_TtC14nrd_ios_client13RemoteToolBar', '_TtC14nrd_ios_client25MineSettingTableViewModel', '_TtC14nrd_ios_client22MineSettingsSwitchCell', 'im.mjh.uuhelper', 'displaySwitch', 'https://t.me/junhongdev', 'uu_presentViewController:animated:completion:', 'connectionHandle', 'sendControlData:size:toHandle:']:
             assert s.encode('utf-8') in data or s.encode('utf-16-le') in data, f"Missing string {s}"
     print(f"[OK] {deb.name}: Package={fields['Package']} Arch={fields['Architecture']} Version={fields['Version']}")
 
+check_deb(rf_deb, 'uuhelper', 'iphoneos-arm', '/', False)
 check_deb(rl_deb, 'uuhelper', 'iphoneos-arm64', '/var/jb', False)
 check_deb(rh_deb, 'uuhelper.roothide', 'iphoneos-arm64e', '/', True)
 PY

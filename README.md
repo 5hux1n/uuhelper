@@ -4,9 +4,9 @@
 
 # uu 远控增强
 
-UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用常用组合快捷键、圆盘鼠标滚轮、快捷切屏和缩放位置记忆。
+UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用常用组合快捷键、圆盘鼠标滚轮和快捷切屏，并默认屏蔽运行环境安全风险提示弹窗。
 
-当前版本：**1.0.5**。适配 UU 4.42.0（193）、4.43.0（195）、4.45.0（197）、4.48.0（202）、4.48.1（203）、4.48.2（204）和 4.49.1（208），不按客户端版本号限制启用。
+当前版本：**1.1.0**。适配 UU 4.42.0 及以上客户端版本，不按客户端版本号限制启用。
 
 若 App 已通过 TrollFools 等工具注入 uuhelper，请先处理原注入再安装 DEB，避免同一插件被重复加载。
 
@@ -14,8 +14,8 @@ UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用�
 
 - **电脑键盘常用组合键**：在组合键模式下，将下方原符号按键替换为 6 个常用快捷组合键：`Shift+Enter`、全选（`⌘A` / `Ctrl+A`）、撤销（`⌘Z` / `Ctrl+Z`）、剪切（`⌘X` / `Ctrl+X`）、复制（`⌘C` / `Ctrl+C`）、粘贴（`⌘V` / `Ctrl+V`）。自动识别被控电脑系统使用 Mac ⌘ 或 Windows Ctrl。
 - **圆环虚拟滚轮**：将原生虚拟鼠标中间滚轮改为双层圆圈转盘效果，逆时针转圈向上滚动，顺时针转圈向下滚动，并根据旋转角速度自适应映射滚动速度。
-- **多显示器视角记忆与定位修复**：记住各显示器的缩放比例与平移定位。在原生菜单「操作→显示→多显示屏管理」切换显示器以及 App 切到后台返回时，自动恢复对应显示器的缩放和位置。
 - **快捷切屏**：将远控工具栏中的「展开所有窗口」「显示桌面」替换为「显示器1」「显示器2」，并高亮当前显示器。没有双显示器需求时可单独关闭。
+- **环境安全风险弹窗屏蔽**：默认启用，纯 Objective-C Runtime 拦截 UU 远程的“运行环境有安全风险”类提示弹窗，不修改任何可执行代码页，无需开关配置。
 - **App 内设置**：从 UU「我的 → 设置 → uu 远控增强」进入，使用总开关和各功能开关选择需要的增强；首次使用全部关闭，关闭总开关会保留子设置。
 
 ## 使用
@@ -26,20 +26,27 @@ UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用�
 
 ## 本地构建
 
-运行 `bash scripts/build.sh`，在 `dist/` 生成 `uu远控增强_版本号_rootless.deb` 和 `uu远控增强_版本号_roothide.deb`，版本号从实际 DEB 元数据读取。正式混淆构建使用 `OBFUSCATE=1 bash scripts/build.sh`。构建会检查包布局、架构、过滤器及 macOS 归档附属文件。公开发布时使用英文名 `uuhelper_版本号_架构.deb`，与本地包内容一致。
+运行 `bash scripts/build.sh`，在 `dist/` 生成 `uu远控增强_版本号_rootful.deb`、`uu远控增强_版本号_rootless.deb` 和 `uu远控增强_版本号_roothide.deb`，版本号从实际 DEB 元数据读取。正式混淆构建使用 `OBFUSCATE=1 bash scripts/build.sh`。构建会检查包布局、架构、过滤器及 macOS 归档附属文件。
 
 ## 正式版下载
 
-正式版本：**1.0.5**。包名：`uuhelper`（RootHide 为 `uuhelper.roothide`）。
+正式版本：**1.1.0**。包名：`uuhelper`（RootHide 为 `uuhelper.roothide`）。
 
 | 环境 | 下载 |
 |---|---|
-| Rootless | [uuhelper_1.0.5_arm64.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.0.5/uuhelper_1.0.5_arm64.deb) |
-| RootHide | [uuhelper_1.0.5_arm64e.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.0.5/uuhelper_1.0.5_arm64e.deb) |
+| Rootful | [uu远控增强_1.1.0_rootful.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uu远控增强_1.1.0_rootful.deb) |
+| Rootless | [uu远控增强_1.1.0_rootless.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uu远控增强_1.1.0_rootless.deb) |
+| RootHide | [uu远控增强_1.1.0_roothide.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uu远控增强_1.1.0_roothide.deb) |
 
 可通过个人插件源 [apt.mjh.im](https://apt.mjh.im/) 直接添加安装。
 
 ## 更新日志
+
+### 1.1.0
+- 新增默认启用的运行环境安全风险弹窗屏蔽（纯 Runtime 拦截，无需开关）。
+- 移除记忆缩放与位置功能。
+- 「关于与支持」新增 TG 频道（[@junhongdev](https://t.me/junhongdev)）入口。
+- 新增 Rootful 架构安装包支持。
 
 ### 1.0.5
 - 适配 UU 远程 4.49.1，恢复画面缩放与视角位置记忆。
@@ -69,6 +76,7 @@ UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用�
 ## 关于与支持
 
 - 作者：[Junhong](https://mjh.im/)
+- TG 频道：[@junhongdev](https://t.me/junhongdev)
 - 插件源：[apt.mjh.im](https://apt.mjh.im/)
 - 反馈：[https://pingme.pm/uuhelper](https://pingme.pm/uuhelper)
 - GitHub：[https://github.com/5hux1n/uuhelper](https://github.com/5hux1n/uuhelper)

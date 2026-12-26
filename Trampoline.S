@@ -40,20 +40,6 @@ _uuss_call_key_sink:
     ldp     x29, x30, [sp], #32
     ret
 
-// C(fn=x0, self=x1, a=d0, b=d1) -> Swift(self=x20, a=d0, b=d1).
-    .align 2
-    .globl _uuss_call_swift_geometry
-_uuss_call_swift_geometry:
-    stp     x29, x30, [sp, #-32]!
-    mov     x29, sp
-    stp     x20, x21, [sp, #16]
-    mov     x16, x0
-    mov     x20, x1
-    blr     x16
-    ldp     x20, x21, [sp, #16]
-    ldp     x29, x30, [sp], #32
-    ret
-
 // Raw fn=x0, delta=x1 -> native event builder(0, delta, 0, 7), returning String?.
 // The scanned code address has no Swift function-pointer authentication signature.
     .align 2
