@@ -6,7 +6,7 @@
 
 UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用常用组合快捷键、圆盘鼠标滚轮和快捷切屏，并默认屏蔽运行环境安全风险提示弹窗。
 
-当前版本：**1.1.0**。适配 UU 4.42.0 及以上客户端版本，不按客户端版本号限制启用。
+当前版本：**1.1.1**。适配 UU 4.42.0 及以上客户端版本，不按客户端版本号限制启用。
 
 若 App 已通过 TrollFools 等工具注入 uuhelper，请先处理原注入再安装 DEB，避免同一插件被重复加载。
 
@@ -30,17 +30,20 @@ UU 远程 iOS 客户端增强插件，支持 iOS 15.0 及以上。按需启用�
 
 ## 正式版下载
 
-正式版本：**1.1.0**。包名：`uuhelper`（RootHide 为 `uuhelper.roothide`）。
+正式版本：**1.1.1**。包名：`uuhelper`（RootHide 为 `uuhelper.roothide`）。
 
 | 环境 | 下载 |
 |---|---|
-| Rootful | [uuhelper_1.1.0_rootful.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uuhelper_1.1.0_rootful.deb) |
-| Rootless | [uuhelper_1.1.0_rootless.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uuhelper_1.1.0_rootless.deb) |
-| RootHide | [uuhelper_1.1.0_roothide.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.0/uuhelper_1.1.0_roothide.deb) |
+| Rootful | [uuhelper_1.1.1_rootful.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.1/uuhelper_1.1.1_rootful.deb) |
+| Rootless | [uuhelper_1.1.1_rootless.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.1/uuhelper_1.1.1_rootless.deb) |
+| RootHide | [uuhelper_1.1.1_roothide.deb](https://github.com/5hux1n/uuhelper/releases/download/v1.1.1/uuhelper_1.1.1_roothide.deb) |
 
 可通过个人插件源 [apt.mjh.im](https://apt.mjh.im/) 直接添加安装。
 
 ## 更新日志
+
+### 1.1.1
+- 修复新版 UU 远程（4.52+）快捷切屏失效的问题，兼容 `__objc_stubs` 动态解析切屏入口。
 
 ### 1.1.0
 - 新增默认启用的运行环境安全风险弹窗屏蔽（纯 Runtime 拦截，无需开关）。

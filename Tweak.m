@@ -290,35 +290,59 @@ static NSInteger UUCurrentDisplayIndex(UIView *toolBar) {
     return -1;
 }
 
-static BOOL UUFunctionLoadsScreenIDSel(const uint32_t *insns, uintptr_t imageStart, uintptr_t imageEnd) {
+static BOOL UUTargetIsScreenIDSel(uintptr_t target, BOOL isLdr, uintptr_t imageStart, uintptr_t imageEnd, SEL screenIDSel) {
+    if (target < imageStart || target + 8 > imageEnd) return NO;
+    if (isLdr) {
+        uintptr_t loaded = *(uintptr_t *)target;
+        if ((SEL)loaded == screenIDSel) return YES;
+        return loaded >= imageStart && loaded + 10 <= imageEnd && strcmp((const char *)loaded, "screen_id") == 0;
+    }
+    return target + 10 <= imageEnd && strcmp((const char *)target, "screen_id") == 0;
+}
+
+static BOOL UUStubLoadsScreenIDSel(const uint32_t *stub, uintptr_t imageStart, uintptr_t imageEnd, SEL screenIDSel) {
+    uint32_t s0 = stub[0], s1 = stub[1];
+    // Apple __objc_stubs: adrp x1, page; ldr x1, [x1, #selref_off]; adrp x16, ...; ldr x16, ...; br x16
+    if ((s0 & 0x9f00001fu) != 0x90000001u || (s1 & 0xffc003ffu) != 0xf9400021u) return NO;
+    int64_t immhi = (int32_t)((s0 >> 5) & 0x7ffffu);
+    immhi = (immhi << 13) >> 13;
+    int64_t immlo = (s0 >> 29) & 0x3u;
+    int64_t pageOffset = (immhi << 2) | immlo;
+    uintptr_t pcPage = ((uintptr_t)stub) & ~0xfffULL;
+    uintptr_t target = pcPage + (uintptr_t)(pageOffset << 12) + (((s1 >> 10) & 0xfffu) << 3);
+    return UUTargetIsScreenIDSel(target, YES, imageStart, imageEnd, screenIDSel);
+}
+
+static BOOL UUFunctionLoadsScreenIDSel(const uint32_t *insns, uintptr_t textStart, uintptr_t textEnd,
+                                       uintptr_t imageStart, uintptr_t imageEnd, SEL screenIDSel) {
     for (size_t i = 0; i < 24; i++) {
         uint32_t insn = insns[i];
-        if ((insn & 0x9f000000) != 0x90000000) continue;
-        int64_t immhi = (int32_t)((insn >> 5) & 0x7ffff);
+        if ((insn & 0xfc000000u) == 0x94000000u) {
+            int64_t imm26 = (int32_t)((insn & 0x03ffffffu) << 6) >> 6;
+            uintptr_t stub = (uintptr_t)&insns[i] + (uintptr_t)(imm26 << 2);
+            if (stub >= textStart && stub + 20 <= textEnd && (stub & 0x3u) == 0 &&
+                UUStubLoadsScreenIDSel((const uint32_t *)stub, imageStart, imageEnd, screenIDSel)) {
+                return YES;
+            }
+            continue;
+        }
+        if ((insn & 0x9f000000u) != 0x90000000u) continue;
+        int64_t immhi = (int32_t)((insn >> 5) & 0x7ffffu);
         immhi = (immhi << 13) >> 13;
-        int64_t immlo = (insn >> 29) & 0x3;
+        int64_t immlo = (insn >> 29) & 0x3u;
         int64_t pageOffset = (immhi << 2) | immlo;
         uintptr_t pcPage = ((uintptr_t)&insns[i]) & ~0xfffULL;
-        uintptr_t page = pcPage + (pageOffset << 12);
-        uint32_t reg = insn & 0x1f;
+        uintptr_t page = pcPage + (uintptr_t)(pageOffset << 12);
+        uint32_t reg = insn & 0x1fu;
 
         for (size_t j = i + 1; j < i + 8 && j < 24; j++) {
             uint32_t next = insns[j];
-            uintptr_t target = 0;
-            if ((next & 0xffc00000) == 0x91000000 && ((next >> 5) & 0x1f) == reg) {
-                uint32_t imm12 = (next >> 10) & 0xfff;
-                target = page + imm12;
-            } else if ((next & 0xffc00000) == 0xf9400000 && ((next >> 5) & 0x1f) == reg) {
-                uint32_t imm12 = ((next >> 10) & 0xfff) << 3;
-                target = page + imm12;
-            }
-            if (target >= imageStart && target + 8 <= imageEnd) {
-                const char *candidate = (const char *)target;
-                if ((next & 0xffc00000) == 0xf9400000) {
-                    uintptr_t loaded = *(uintptr_t *)target;
-                    if (loaded >= imageStart && loaded < imageEnd) candidate = (const char *)loaded;
-                }
-                if (strncmp(candidate, "screen_id", 9) == 0) return YES;
+            if ((next & 0xffc00000u) == 0x91000000u && ((next >> 5) & 0x1fu) == reg) {
+                uintptr_t target = page + ((next >> 10) & 0xfffu);
+                if (UUTargetIsScreenIDSel(target, NO, imageStart, imageEnd, screenIDSel)) return YES;
+            } else if ((next & 0xffc00000u) == 0xf9400000u && ((next >> 5) & 0x1fu) == reg) {
+                uintptr_t target = page + (((next >> 10) & 0xfffu) << 3);
+                if (UUTargetIsScreenIDSel(target, YES, imageStart, imageEnd, screenIDSel)) return YES;
             }
         }
     }
@@ -356,6 +380,7 @@ static void *UUSwitchScreenFunction(void) {
             if (strcmp(seg->segname, "__TEXT") == 0) {
                 textStart = (uintptr_t)(seg->vmaddr + slide);
                 textEnd = textStart + (uintptr_t)seg->vmsize;
+                if (textEnd > imageEnd) imageEnd = textEnd;
             } else if (strcmp(seg->segname, "__LINKEDIT") != 0 && seg->vmsize > 0) {
                 uintptr_t segEnd = (uintptr_t)(seg->vmaddr + slide) + (uintptr_t)seg->vmsize;
                 if (segEnd > imageEnd) imageEnd = segEnd;
@@ -366,12 +391,17 @@ static void *UUSwitchScreenFunction(void) {
 
     Class vmCls = objc_getClass(kClsViewModel);
     if (vmCls) {
-        uintptr_t *words = (uintptr_t *)(__bridge void *)vmCls;
-        for (size_t off = 0x50 / sizeof(uintptr_t); off < 0x1000 / sizeof(uintptr_t); off++) {
+        SEL screenIDSel = sel_registerName("screen_id");
+        const uint8_t *meta = (const uint8_t *)(__bridge void *)vmCls;
+        uint32_t classSize = 0;
+        memcpy(&classSize, meta + 0x38, sizeof(classSize));
+        size_t scanLimit = (classSize >= 0x100 && classSize <= 0x4000) ? classSize : 0x1800;
+        uintptr_t *words = (uintptr_t *)meta;
+        for (size_t off = 0x50 / sizeof(uintptr_t); off < scanLimit / sizeof(uintptr_t); off++) {
             uintptr_t raw = words[off];
             uintptr_t candidate = raw & 0x0000ffffffffffffULL;
             if (candidate >= textStart + 0x4000 && candidate + 96 < textEnd && (candidate & 0x3) == 0) {
-                if (UUFunctionLoadsScreenIDSel((const uint32_t *)candidate, textStart, imageEnd)) {
+                if (UUFunctionLoadsScreenIDSel((const uint32_t *)candidate, textStart, textEnd, textStart, imageEnd, screenIDSel)) {
                     fn = (void *)candidate;
                     UULog(@"resolved switchScreen via vtable[+0x%zx] = %p", off * sizeof(uintptr_t), fn);
                     return fn;
